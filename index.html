@@ -114,6 +114,7 @@ body.notouch #padWrap,body.notouch #btnWrap{display:none}
   <h1 class="logo">LODE<br>RUNNER</h1>
   <p class="sub">REMAKE HTML5 · ÉDITEUR DE NIVEAUX</p>
   <button class="btn pri" id="bPlay">▶ Nouvelle partie</button>
+  <button class="btn" id="bBot">🤖 Bot</button>
   <button class="btn" id="bCont">⏩ Continuer</button>
   <button class="btn" id="bCustom">📂 Niveaux perso</button>
   <button class="btn" id="bEdit">🛠 Éditeur de niveaux</button>
@@ -175,13 +176,14 @@ body.notouch #padWrap,body.notouch #btnWrap{display:none}
  <div id="edinfo"></div>
  <div id="edview"><canvas id="edcv"></canvas></div>
  <div id="pal"></div>
- <div id="edact">
-  <button class="btn sm" id="eUndo">↩ Annuler</button>
-  <button class="btn sm" id="eZoom">🔍 Zoom ×1</button>
-  <button class="btn sm" id="eClear">🗑 Vider</button>
-  <button class="btn sm" id="eShare">📤 Partager</button>
-  <button class="btn sm" id="eNew">＋ Nouveau</button>
- </div>
+<div id="edact">
+ <button class="btn sm" id="eOrient">↔️ Horizontal</button>
+ <button class="btn sm" id="eUndo">↩ Annuler</button>
+ <button class="btn sm" id="eZoom">🔍 Zoom ×1</button>
+ <button class="btn sm" id="eClear">🗑 Vider</button>
+ <button class="btn sm" id="eShare">📤 Partager</button>
+ <button class="btn sm" id="eNew">＋ Nouveau</button>
+</div>
 </section>
 
 <div id="dlg" class="screen ovl"><div class="panel"><h2 id="dT"></h2><div id="dB"></div><div id="dBtn"></div></div></div>
@@ -192,8 +194,15 @@ body.notouch #padWrap,body.notouch #btnWrap{display:none}
 (()=>{
 'use strict';
 const $=s=>document.querySelector(s);
-const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-const opts=Object.assign({sound:true,speed:1,touch:'auto',lefty:false},store.get('lr_opts',{}));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Sauvegarde impossible (stockage indisponible)')}}};
+const opts=(()=>{
+ const d={sound:true,speed:1,touch:'auto',lefty:false},s=store.get('lr_opts',{})||{},o=Object.assign({},d);
+ if(typeof s.sound==='boolean')o.sound=s.sound;
+ if([.8,1,1.25].includes(s.speed))o.speed=s.speed;
+ if(['auto','on','off'].includes(s.touch))o.touch=s.touch;
+ if(typeof s.lefty==='boolean')o.lefty=s.lefty;
+ return o;
+})();
 
 /* ================= AUDIO ================= */
 let AC=null;
@@ -218,7 +227,14 @@ const SFX={
 
 //==ENGINE START
 /* ================= MOTEUR ================= */
-const W=28,H=16,T=16,VW=W*T,VH=H*T;
+let W=28,H=16;
+const T=16;
+let VW=W*T,VH=H*T;
+function setDims(o){
+ W=o==='v'?16:28;
+ H=o==='v'?28:16;
+ VW=W*T;VH=H*T;
+}
 const E=0,BRICK=1,SOLID=2,LADDER=3,ROPE=4,GOLD=5,TRAP=6,HID=7;
 const CH={'.':E,' ':E,'#':BRICK,'@':SOLID,'H':LADDER,'-':ROPE,'$':GOLD,'T':TRAP,'h':HID,'P':E,'E':E};
 /* Temps en ticks (60/s). RUN_SPEED = pixels/tick du joueur ; les gardes vont à ~65 % de sa vitesse (rapport du jeu original). */
@@ -396,13 +412,13 @@ function loadLevel(rows){
  }
  G.goldTotal=G.goldLeft;
  const R=mk(p.c,p.r);R.dead=false;R.deadT=0;R.digging=null;R.digReq=null;G.runner=R;
- G.guards=gs.map((s,i)=>{const g=mk(s.c,s.r);Object.assign(g,{state:'normal',gold:false,dropT:0,noPick:0,timer:0,mx:0,my:0,acc:Math.random(),sc:s.c,sr:s.r,climbTo:0,stuck:0,exitKey:0,holeKey:0});g.dir=-1;return g});
+ G.guards=gs.slice(0,8).map((s,i)=>{const g=mk(s.c,s.r);Object.assign(g,{state:'normal',gold:false,dropT:0,noPick:0,timer:0,mx:0,my:0,acc:Math.random(),sc:s.c,sr:s.r,climbTo:0,stuck:0,exitKey:0,holeKey:0});g.dir=-1;return g});
  if(G.goldLeft===0)revealLadders(true);
 }
 
 function tryDig(R,dir){
- const cx=cellX(R.x),cy=cellX(R.y),ox=R.x-cx*T,oy=R.y-cy*T;
- if(R.falling||oy!==0||Math.abs(ox)>4)return false;
+ const cx=cellX(R.x),cy=cellX(R.y),oy=R.y-cy*T;
+ if(R.falling||oy!==0)return false;
  if(!standable(cx,cy,R))return false;
  const c2=cx+dir;
  if(c2<0||c2>=W||cy+1>=H)return false;
@@ -529,6 +545,146 @@ function checkCollide(){
   if((g.state==='normal'||g.state==='climb')&&Math.abs(g.x-R.x)<10&&Math.abs(g.y-R.y)<10){killRunner();return}
  }
 }
+const bot={on:false,R:null,vt:null,tgt:-1,stall:0,lg:0,still:0,rnd:0,rdir:1,px:-1,py:-1,hadIn:false,gt:null,gd:null,rd:null,par:null};
+function botSup(c,r){
+ const h=eff(c,r);
+ if(h===LADDER||h===ROPE)return true;
+ const b=eff(c,r+1);
+ return b===BRICK||b===SOLID||b===LADDER;
+}
+function botBfs(c0,r0,dist,gate,par,force){
+ dist.fill(-1);
+ const s=r0*W+c0,q=[s];dist[s]=0;if(par)par[s]=-1;
+ const nb=[];
+ for(let qi=0;qi<q.length;qi++){
+  const n=q[qi],c=n%W,r=(n-c)/W,d=dist[n];nb.length=0;
+  if(!((qi===0&&force)||botSup(c,r)))nb.push(c,r+1);
+  else{
+   const h=eff(c,r);
+   nb.push(c-1,r,c+1,r);
+   if(h===LADDER&&eff(c,r-1)===LADDER)nb.push(c,r-1);
+   if(h===LADDER||h===ROPE||eff(c,r+1)===LADDER)nb.push(c,r+1);
+  }
+  for(let i=0;i<nb.length;i+=2){
+   const c2=nb[i],r2=nb[i+1];
+   if(c2<0||c2>=W||r2<0||r2>=H)continue;
+   if(wall(c2,r2)||G.holeMap.has(r2*W+c2))continue;
+   if(!botSup(c2,r2)&&G.holeMap.has((r2+1)*W+c2))continue;
+   const m=r2*W+c2;
+   if(dist[m]>=0)continue;
+   if(gate&&!gate(m,d+1))continue;
+   dist[m]=d+1;if(par)par[m]=n;q.push(m);
+  }
+ }
+}
+function botThreat(){
+ const gpc=16/(RUN_SPEED*GUARD_RATIO*G.gspeed);
+ const th=bot.gt,tmp=bot.gd;
+ th.fill(1e6);
+ for(const g of G.guards){
+  if(g.state==='dead')continue;
+  let c=Math.min(W-1,Math.max(0,cellX(g.x))),r=Math.min(H-1,Math.max(0,cellX(g.y))),delay=0,f=false;
+  if(g.state==='trapped'){delay=g.timer+40;r=Math.max(0,r-1);f=true}
+  else if(g.state==='climb'){delay=(g.y-g.climbTo)*2;r=Math.max(0,cellX(g.climbTo));f=true}
+  else if(g.state==='spawn')delay=g.timer;
+  botBfs(c,r,tmp,null,null,f);
+  for(let n=0;n<tmp.length;n++){
+   if(tmp[n]>=0){const t=tmp[n]*gpc+delay;if(t<th[n])th[n]=t}
+  }
+ }
+}
+function botTrap(R,cx,cy){
+ if(!standable(cx,cy,R))return false;
+ for(const g of G.guards){
+  if(g.state!=='normal'||cellX(g.y)!==cy)continue;
+  const gx=cellX(g.x),dx=gx-cx,d=dx>0?1:-1,ad=Math.abs(dx);
+  if(ad<3||ad>7)continue;
+  let clear=true;
+  for(let c=cx+d;c!==gx;c+=d){if(wall(c,cy)){clear=false;break}}
+  if(!clear)continue;
+  const c2=cx+d;
+  if(c2<0||c2>=W||tileAt(c2,cy)!==E||tileAt(c2,cy+1)!==BRICK||G.holeMap.has((cy+1)*W+c2))continue;
+  if(G.guards.some(o=>o.state!=='dead'&&cellX(o.x)===c2&&cellX(o.y)===cy))continue;
+  reqDig(d);
+  return true;
+ }
+ return false;
+}
+function botGo(n,cx,cy){
+ const par=bot.par,s=cy*W+cx;
+ let k=0;
+ while(n>=0&&par[n]!==s&&k++<500)n=par[n];
+ if(n<0)return;
+ const nc=n%W,nr=(n-nc)/W;
+ if(nr<cy){IN.pu=1;bot.vt=nr*T}
+ else if(nr>cy){IN.pd=1;bot.vt=nr*T}
+ else if(nc<cx)IN.pl=1;
+ else if(nc>cx)IN.pr=1;
+}
+function botPlan(R){
+ const cx=cellX(R.x),cy=cellX(R.y),oy=R.y-cy*T,s=cy*W+cx;
+ if(oy!==0){
+  if(bot.vt==null){
+   const h=eff(cx,cy);
+   bot.vt=(oy>0&&h!==LADDER)?(cy+1)*T:cy*T;
+  }
+  const dv=bot.vt-R.y;
+  if(dv<0)IN.pu=1;else if(dv>0)IN.pd=1;
+  return;
+ }
+ bot.vt=null;
+ const rpc=16/RUN_SPEED,mg=Math.max(-16,24-(bot.stall>>5));
+ const gt=bot.gt,rd=bot.rd;
+ botBfs(cx,cy,rd,(n,d)=>d*rpc+mg<gt[n],bot.par,false);
+ let best=-1,bd=1e9;
+ if(G.goldLeft>0){
+  for(let n=0;n<rd.length;n++){
+   if(rd[n]>0&&G.map[n]===GOLD){const v=rd[n]-(n===bot.tgt?3:0);if(v<bd){bd=v;best=n}}
+  }
+ }else{
+  for(let c=0;c<W;c++){
+   if(rd[c]>0&&rd[c]<bd){bd=rd[c];best=c}
+  }
+ }
+ if(best>=0){bot.tgt=best;botGo(best,cx,cy);return}
+ bot.tgt=-1;
+ if(botTrap(R,cx,cy))return;
+ botBfs(cx,cy,rd,(n,d)=>d<=10,bot.par,false);
+ const cap=2000;
+ let bn=s,bm=Math.min(gt[s],cap);
+ for(let n=0;n<rd.length;n++){
+  if(rd[n]<=0)continue;
+  const m=Math.min(gt[n],cap)-rd[n]*rpc;
+  if(m>bm+10){bm=m;bn=n}
+ }
+ if(bn!==s)botGo(bn,cx,cy);
+}
+function botStep(){
+ const R=G.runner;
+ if(bot.R!==R){
+  const N=W*H;
+  bot.R=R;bot.vt=null;bot.tgt=-1;bot.stall=0;bot.lg=G.goldLeft;bot.still=0;bot.rnd=0;bot.px=-1;bot.py=-1;bot.hadIn=false;
+  bot.gt=new Float32Array(N);bot.gd=new Int16Array(N);bot.rd=new Int16Array(N);bot.par=new Int16Array(N);
+  botThreat();
+ }
+ const had=bot.hadIn;bot.hadIn=false;
+ IN.pl=IN.pr=IN.pu=IN.pd=0;
+ if(R.falling)bot.vt=null;
+ if(R.dead||R.digging||R.digReq||R.falling)return;
+ if(G.goldLeft!==bot.lg){bot.lg=G.goldLeft;bot.stall=0}else bot.stall++;
+ if((G.tick&3)===0)botThreat();
+ if(R.x!==bot.px||R.y!==bot.py||!had)bot.still=0;else bot.still++;
+ bot.px=R.x;bot.py=R.y;
+ if(bot.still>45){bot.still=0;bot.rnd=30;bot.rdir=Math.random()<.5?-1:1}
+ if(bot.rnd>0){
+  bot.rnd--;
+  if(bot.rdir<0)IN.pl=1;else IN.pr=1;
+  bot.hadIn=true;
+  return;
+ }
+ botPlan(R);
+ bot.hadIn=!!(IN.pl|IN.pr|IN.pu|IN.pd);
+}
 function update(){
  G.tick++;if(G.flash>0)G.flash--;
  for(let i=G.debris.length-1;i>=0;i--){const p=G.debris[i];p.vy+=.09;p.x+=p.vx;p.y+=p.vy;if(--p.life<=0)G.debris.splice(i,1)}
@@ -539,6 +695,7 @@ function update(){
   case'win':if(--G.timer<=0){G.phase='idle';hooks.winDone()}return;
   case'dying':R.deadT++;if(R.deadT>110){G.phase='idle';hooks.deathDone()}return;
   case'play':
+   if(bot.on)botStep();
    updHoles();updRunner();
    if(G.phase!=='play')return;
    for(const g of G.guards)updGuard(g);
@@ -772,6 +929,16 @@ function man(g,x,y,k,st,fr,dir,gold,t){
  if(gold){R_(g,'#8a5a05',5,-3,6,1);R_(g,'#f2a516',5,-2,6,2);R_(g,'#ffd54a',5,-2,6,1);R_(g,'#fff0a8',6,-2,2,1)}
  g.restore();
 }
+/* Cache des sprites de personnage : chaque combinaison est dessinée une seule fois */
+const SPR=new Map();
+function manCached(g,x,y,k,st,fr,dir,gold,t){
+ const f=fr&7;
+ const tb=st==='dig'?((t>>1)&1):(st==='trap'?(((t>>2)&1)|(((t>>3)&1)<<1)):0);
+ const key=(k===PAL_R?'r':(k===PAL_G?'g':'d'))+'|'+st+'|'+f+'|'+dir+'|'+(gold?1:0)+'|'+tb;
+ let s=SPR.get(key);
+ if(!s){s=mkCanvas(T,T+4);man(s.getContext('2d'),0,3,k,st,f,dir,gold,t);SPR.set(key,s)}
+ g.drawImage(s,Math.round(x),Math.round(y)-3);
+}
 function drawCh(g,ch,x,y,ed){
  if(ch==='P')man(g,x,y,PAL_R,'idle',0,1,false,0);
  else if(ch==='E')man(g,x,y,PAL_G,'idle',0,-1,false,0);
@@ -795,20 +962,37 @@ function drawHole(g,h,x,y){
  }
  R_(g,'#2a0f06',x,y,1,T);R_(g,'#2a0f06',x+T-1,y,1,T);
 }
+/* Calque du décor : redessiné uniquement quand le contenu de la carte change */
+const BG={cv:null,g:null,snap:null};
+function drawBg(){
+ if(!BG.cv||BG.cv.width!==VW||BG.cv.height!==VH){
+  BG.cv=mkCanvas(VW,VH);BG.g=BG.cv.getContext('2d');BG.snap=null;
+ }
+ const m=G.map;
+ if(BG.snap&&BG.snap.length===m.length){
+  let same=true;
+  for(let i=0;i<m.length;i++){if(m[i]!==BG.snap[i]){same=false;break}}
+  if(same)return;
+ }
+ const g=BG.g;
+ g.clearRect(0,0,VW,VH);
+ for(let r=0;r<H;r++)for(let c=0;c<W;c++){
+  const t=m[r*W+c];
+  if(t)drawTile(g,t,c*T,r*T,false);
+ }
+ BG.snap=m.slice();
+}
 function render(){
  const g=ctx;g.fillStyle='#000';g.fillRect(0,0,VW,VH);
  if(!G.map)return;
- for(let r=0;r<H;r++)for(let c=0;c<W;c++){
-  const t=G.map[r*W+c];if(!t)continue;
-  const x=c*T,y=r*T;
-  if(t===BRICK){
-   const h=G.holeMap.get(r*W+c);
-   if(h)drawHole(g,h,x,y);else g.drawImage(TEX.brick,x,y);
-   continue;
-  }
-  drawTile(g,t,x,y,false);
-  if(t===GOLD&&((G.tick+c*17+r*29)%110)<10){        /* scintillement de l'or */
-   const s=((G.tick+c*17+r*29)%110)>>1;
+ drawBg();
+ g.drawImage(BG.cv,0,0);
+ for(const h of G.holes)drawHole(g,h,h.c*T,h.r*T);
+ for(let i=0;i<G.map.length;i++){
+  if(G.map[i]!==GOLD)continue;
+  const c=i%W,r=(i-c)/W,k=(G.tick+c*17+r*29)%110;
+  if(k<10){                                          /* scintillement de l'or */
+   const x=c*T,y=r*T,s=k>>1;
    R_(g,'#fff',x+10,y+3,1,1+(s&1));R_(g,'rgba(255,255,255,.7)',x+9,y+4,3,1);R_(g,'rgba(255,255,255,.7)',x+10,y+3-(s&1),1,3+(s&1))
   }
  }
@@ -822,13 +1006,13 @@ function render(){
   if(e.state==='dead')continue;
   if(e.state==='spawn'&&(G.tick&4))continue;
   let st=e.st;if(e.state==='trapped')st='trap';
-  man(g,Math.round(e.x),Math.round(e.y),PAL_G,st,e.anim>>2,e.dir,e.gold,G.tick);
+  manCached(g,Math.round(e.x),Math.round(e.y),PAL_G,st,e.anim>>2,e.dir,e.gold,G.tick);
  }
  const R=G.runner;
  if(R.dead){
-  if(((R.deadT>>2)&1)===0)man(g,R.x,R.y-Math.min(R.deadT>>2,10),PAL_DEAD,'fall',0,R.dir,false,G.tick);
+  if(((R.deadT>>2)&1)===0)manCached(g,R.x,R.y-Math.min(R.deadT>>2,10),PAL_DEAD,'fall',0,R.dir,false,G.tick);
  }else{
-  man(g,Math.round(R.x),Math.round(R.y),PAL_R,R.st,R.anim>>2,R.dir,false,G.tick);
+  manCached(g,Math.round(R.x),Math.round(R.y),PAL_R,R.st,R.anim>>2,R.dir,false,G.tick);
   if(R.digging){
    /* rayon de creusage : pointillés scintillants de la main jusqu'à la brique, lueur à l'impact */
    const d=R.digging,x0=R.x+(d.dir>0?14:2),y0=R.y+12,x1=d.c*T+8,y1=d.r*T+2;
@@ -846,7 +1030,7 @@ function render(){
 /* ================= UI / ÉCRANS ================= */
 let cur='menu';
 const SCREENS=['menu','game','custom','options','editor'];
-function show(id){cur=id;SCREENS.forEach(s=>$('#'+s).classList.toggle('on',s===id));if(id==='menu')refreshMenu();if(id==='custom')buildCustom();if(id==='options')buildOptions();fit();ed.dirty=true}
+function show(id){cur=id;if(id!=='game'&&bot.on){bot.on=false;IN.pl=IN.pr=IN.pu=IN.pd=0}SCREENS.forEach(s=>$('#'+s).classList.toggle('on',s===id));if(id==='menu')refreshMenu();if(id==='custom')buildCustom();if(id==='options')buildOptions();if(id==='editor')setDims(ed.orient);fit();ed.dirty=true}
 let toastT=0;
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2200)}
 function dlg(title,body,btns){
@@ -886,16 +1070,16 @@ function saveHi(){const hi=store.get('lr_hi',0);if(G.score>hi)store.set('lr_hi',
 
 /* ---- partie ---- */
 function begin(){
- loadLevel(G.rows);G.phase='ready';G.timer=75;G.paused=false;G.running=true;
+ setDims(G.orient||'h');loadLevel(G.rows);G.phase='ready';G.timer=75;G.paused=false;G.running=true;
  closeDlg();show('game');updHud(true);
 }
 function startCampaign(idx,score,lives){
- G.source='campaign';G.levelIdx=idx;G.score=score||0;G.lives=lives||5;
+ G.source='campaign';G.levelIdx=idx;G.score=score||0;G.lives=lives||5;G.orient='h';
  G.rows=CAMPAIGN[idx].rows;G.name='Niveau '+(idx+1)+' · '+CAMPAIGN[idx].name;
  G.gspeed=Math.min(.92+.04*idx,1.08);begin();
 }
-function startCustom(src,rows,name){
- G.source=src;G.levelIdx=0;G.score=0;G.lives=5;G.rows=rows;G.name=name||'Niveau perso';G.gspeed=1;begin();
+function startCustom(src,rows,name,orient){
+ G.source=src;G.levelIdx=0;G.score=0;G.lives=5;G.rows=rows;G.name=name||'Niveau perso';G.gspeed=1;G.orient=orient||'h';begin();
 }
 hooks.winDone=()=>{
  saveHi();
@@ -983,6 +1167,7 @@ document.addEventListener('contextmenu',e=>e.preventDefault());
 
 /* ---- menu ---- */
 $('#bPlay').onclick=()=>{audio();startCampaign(0,0,5)};
+$('#bBot').onclick=()=>{audio();bot.on=true;startCampaign(0,0,5);toast('Bot activé')};
 $('#bCont').onclick=()=>{audio();const p=store.get('lr_prog',null);if(p)startCampaign(p.level,p.score,p.lives);else startCampaign(0,0,5)};
 $('#bCustom').onclick=()=>show('custom');
 $('#bEdit').onclick=()=>{openEditor(null);show('editor')};
@@ -1010,7 +1195,7 @@ function buildCustom(){
  a.forEach(l=>{
   const d=document.createElement('div');d.className='it';
   const n=document.createElement('span');n.className='nm';n.textContent=l.name;d.appendChild(n);
-  [['▶',()=>startCustom('custom',l.rows,l.name)],['✎',()=>{openEditor(l);show('editor')}],['🗑',()=>dlg('Supprimer ?','<p>'+l.name.replace(/</g,'&lt;')+'</p>',[{t:'Supprimer',f:()=>{saveCustoms(customs().filter(x=>x.id!==l.id));buildCustom()}},{t:'Annuler'}])]].forEach(([t,f])=>{
+  [['▶',()=>startCustom('custom',l.rows,l.name,l.orient)],['✎',()=>{openEditor(l);show('editor')}],['🗑',()=>dlg('Supprimer ?','<p>'+l.name.replace(/</g,'&lt;')+'</p>',[{t:'Supprimer',f:()=>{saveCustoms(customs().filter(x=>x.id!==l.id));buildCustom()}},{t:'Annuler'}])]].forEach(([t,f])=>{
    const b=document.createElement('button');b.className='btn sm';b.textContent=t;b.onclick=f;d.appendChild(b)});
   box.appendChild(d);
  });
@@ -1018,40 +1203,74 @@ function buildCustom(){
  CAMPAIGN.forEach((l,i)=>{
   const d=document.createElement('div');d.className='it';
   const n=document.createElement('span');n.className='nm';n.textContent=(i+1)+'. '+l.name;d.appendChild(n);
-  const b=document.createElement('button');b.className='btn sm';b.textContent='Copier ✎';b.onclick=()=>{openEditor({name:l.name+' (copie)',rows:l.rows});show('editor')};d.appendChild(b);
+  const b=document.createElement('button');b.className='btn sm';b.textContent='Copier ✎';b.onclick=()=>{openEditor({name:l.name+' (copie)',rows:l.rows,orient:'h'});show('editor')};d.appendChild(b);
   cb.appendChild(d);
  });
 }
-function encode(name,rows){return btoa(unescape(encodeURIComponent(JSON.stringify({n:name,r:rows}))))}
+function encode(name,rows,orient){return btoa(unescape(encodeURIComponent(JSON.stringify({n:name,r:rows,o:orient||'h'}))))}
 function decode(code){
  try{
   const o=JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
-  if(!o||!Array.isArray(o.r)||o.r.length!==H)return null;
-  const rows=o.r.map(s=>String(s).padEnd(W,'.').slice(0,W).replace(/[^.#@H\-$ThPE]/g,'.'));
-  return{name:String(o.n||'Importé').slice(0,24),rows};
+  if(!o||!Array.isArray(o.r))return null;
+  const orient=o.o==='v'?'v':'h';
+  const nw=orient==='v'?16:28,nh=orient==='v'?28:16;
+  if(o.r.length!==nh)return null;
+  const rows=o.r.map(s=>String(s).padEnd(nw,'.').slice(0,nw).replace(/[^.#@H\-$ThPE]/g,'.'));
+  const all=rows.join('');
+  if(all.split('P').length-1!==1||all.split('E').length-1>8)return null;
+  return{name:String(o.n||'Importé').slice(0,24),rows,orient};
  }catch(e){return null}
 }
 $('#cImport').onclick=()=>{
  dlg('Importer un niveau','<p>Colle le code de partage :</p><textarea id="impTxt"></textarea>',[{t:'Importer',pri:true,f:()=>{
   const l=decode($('#impTxt').value);
   if(!l){toast('Code invalide');return}
-  const a=customs();a.push({id:Date.now().toString(36),name:l.name,rows:l.rows});saveCustoms(a);buildCustom();toast('Niveau importé');
+  const a=customs();a.push({id:Date.now().toString(36),name:l.name,rows:l.rows,orient:l.orient||'h'});saveCustoms(a);buildCustom();toast('Niveau importé');
  }},{t:'Annuler'}]);
 };
 
 /* ================= ÉDITEUR ================= */
-const ed={grid:null,tool:'#',name:'',id:null,undo:[],zoom:1,draw:false,last:null,dirty:true,changed:false};
+const ed={grid:null,tool:'#',name:'',id:null,undo:[],zoom:1,draw:false,last:null,dirty:true,changed:false,orient:'h'};
 const TOOLS=[['#','Brique'],['@','Solide'],['H','Échelle'],['-','Corde'],['$','Or'],['T','Faux mur'],['h','Éch. cachée'],['P','Joueur'],['E','Garde'],['.','Gomme'],['hand','Déplacer']];
 function blankGrid(){
  const g=Array.from({length:H},()=>Array(W).fill('.'));
- for(let c=0;c<W;c++)g[15][c]='#';
- g[14][2]='P';return g;
+ for(let c=0;c<W;c++)g[H-1][c]='#';
+ g[H-2][2]='P';return g;
 }
 function openEditor(l){
+ ed.orient=l?(l.orient||(l.rows.length===28?'v':'h')):(ed.orient||'h');
+ setDims(ed.orient);
  ed.grid=l?l.rows.map(r=>r.padEnd(W,'.').slice(0,W).split('')):blankGrid();
  ed.name=l?l.name:'';ed.id=l&&l.id?l.id:null;ed.undo=[];ed.changed=false;
  $('#edName').value=ed.name;ed.dirty=true;
+ $('#eOrient').textContent=ed.orient==='h'?'↔️ Horizontal':'↕️ Vertical';
 }
+function doSetOrient(o){
+ ed.orient=o;
+ setDims(o);
+ ed.grid=blankGrid();
+ ed.undo=[];
+ ed.changed=true;
+ ed.dirty=true;
+ $('#eOrient').textContent=o==='h'?'↔️ Horizontal':'↕️ Vertical';
+ fit();
+}
+function hasGridContent(){
+ const b=blankGrid();
+ for(let r=0;r<H;r++)for(let c=0;c<W;c++){
+  if(ed.grid&&ed.grid[r]&&ed.grid[r][c]!==b[r][c])return true;
+ }
+ return false;
+}
+$('#eOrient').onclick=()=>{
+ const nw=ed.orient==='h'?'v':'h';
+ if(hasGridContent()){
+  dlg('Changer d\'orientation ?','<p>Changer l\'orientation vide le niveau actuel.</p>',[
+   {t:'Continuer',pri:true,f:()=>doSetOrient(nw)},
+   {t:'Annuler'}
+  ]);
+ }else doSetOrient(nw);
+};
 function buildPalette(){
  const p=$('#pal');p.innerHTML='';
  TOOLS.forEach(([k,n])=>{
@@ -1126,21 +1345,21 @@ function saveLevel(){
  const err=validate();if(err){toast(err);return false}
  const name=($('#edName').value.trim()||'Niveau sans nom').slice(0,24);
  const a=customs();
- if(ed.id){const i=a.findIndex(x=>x.id===ed.id);if(i>=0)a[i]={id:ed.id,name,rows:edRows()};else a.push({id:ed.id,name,rows:edRows()})}
- else{ed.id=Date.now().toString(36);a.push({id:ed.id,name,rows:edRows()})}
+ if(ed.id){const i=a.findIndex(x=>x.id===ed.id);if(i>=0)a[i]={id:ed.id,name,rows:edRows(),orient:ed.orient};else a.push({id:ed.id,name,rows:edRows(),orient:ed.orient})}
+ else{ed.id=Date.now().toString(36);a.push({id:ed.id,name,rows:edRows(),orient:ed.orient})}
  saveCustoms(a);ed.changed=false;toast('Niveau enregistré ✔');
  let hasTop=false;for(let c=0;c<W;c++)if(ed.grid[0][c]==='h'||ed.grid[0][c]==='H')hasTop=true;
  if(!hasTop)setTimeout(()=>toast('Astuce : il faut une échelle (cachée) jusqu\'en haut pour sortir'),2400);
  return true;
 }
 $('#eSave').onclick=saveLevel;
-$('#eTest').onclick=()=>{const err=validate();if(err){toast(err);return}audio();startCustom('test',edRows(),$('#edName').value||'Test')};
+$('#eTest').onclick=()=>{const err=validate();if(err){toast(err);return}audio();startCustom('test',edRows(),$('#edName').value||'Test',ed.orient)};
 $('#eUndo').onclick=()=>{if(ed.undo.length){ed.grid=ed.undo.pop();ed.dirty=true}else toast('Rien à annuler')};
 $('#eZoom').onclick=()=>{ed.zoom=ed.zoom===1?2:1;$('#eZoom').textContent='🔍 Zoom ×'+ed.zoom;fit();ed.dirty=true};
 $('#eClear').onclick=()=>dlg('Vider le niveau ?','',[{t:'Vider',f:()=>{pushUndo();ed.grid=blankGrid();ed.changed=true;ed.dirty=true}},{t:'Annuler'}]);
 $('#eNew').onclick=()=>dlg('Nouveau niveau ?','<p>Les modifications non enregistrées seront perdues.</p>',[{t:'Nouveau',f:()=>{openEditor(null)}},{t:'Annuler'}]);
 $('#eShare').onclick=()=>{
- const code=encode($('#edName').value||'Niveau',edRows());
+ const code=encode($('#edName').value||'Niveau',edRows(),ed.orient);
  dlg('Partager','<p>Envoie ce code à un ami (Importer un code) :</p><textarea id="shTxt" readonly>'+code+'</textarea>',[{t:'Copier',pri:true,keep:true,f:()=>{
   const ta=$('#shTxt');ta.select();
   try{navigator.clipboard.writeText(code).then(()=>toast('Code copié'),()=>{document.execCommand('copy');toast('Code copié')})}catch(e){try{document.execCommand('copy');toast('Code copié')}catch(e2){}}
@@ -1158,13 +1377,18 @@ function fit(){
  const v=$('#view');
  if(cur==='game'&&v.clientWidth){
   const s=Math.min(v.clientWidth/VW,v.clientHeight/VH),cw=Math.floor(VW*s),ch=Math.floor(VH*s);
-  cv.style.width=cw+'px';cv.style.height=ch+'px';cv.width=Math.round(cw*dpr);cv.height=Math.round(ch*dpr);
+  cv.style.width=cw+'px';cv.style.height=ch+'px';
+  const bw=Math.round(cw*dpr),bh=Math.round(ch*dpr);
+  if(cv.width!==bw||cv.height!==bh){cv.width=bw;cv.height=bh}
   ctx.setTransform(cv.width/VW,0,0,cv.height/VH,0,0);ctx.imageSmoothingEnabled=false;
+  render();
  }
  const ev=$('#edview');
  if(cur==='editor'&&ev.clientWidth){
   const s=Math.min(ev.clientWidth/VW,ev.clientHeight/VH),cw=Math.floor(VW*s*ed.zoom),ch=Math.floor(VH*s*ed.zoom);
-  edcv.style.width=cw+'px';edcv.style.height=ch+'px';edcv.width=Math.round(cw*dpr);edcv.height=Math.round(ch*dpr);
+  edcv.style.width=cw+'px';edcv.style.height=ch+'px';
+  const bw=Math.round(cw*dpr),bh=Math.round(ch*dpr);
+  if(edcv.width!==bw||edcv.height!==bh){edcv.width=bw;edcv.height=bh}
   edctx.setTransform(edcv.width/VW,0,0,edcv.height/VH,0,0);edctx.imageSmoothingEnabled=false;ed.dirty=true;
  }
 }
@@ -1180,7 +1404,7 @@ function frame(ts){
    while(acc>=step&&n<5){update();acc-=step;n++}
    if(n===5)acc=0;
   }
-  render();updHud();
+  if(!(G.paused||dlgOpen()))render();updHud();
  }else if(cur==='editor'&&ed.dirty){ed.dirty=false;edRender()}
 }
 openEditor(null);buildPalette();applyOpts();refreshMenu();
@@ -1195,133 +1419,5 @@ navigator.serviceWorker.register('./sw.js').catch(err=>console.error(err));
 });
 }
 </script>
-<!-- HUBCODE-INSTALL:START -->
-<style>
-#hc-install{position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:2147483000;display:none;align-items:center;gap:8px;font:600 14px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none;}
-#hc-install.hc-show{display:flex;animation:hc-in .35s cubic-bezier(.2,.8,.2,1);}
-#hc-install button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;}
-.hc-install-main{display:flex;align-items:center;gap:8px;height:46px;padding:0 18px 0 14px;border-radius:23px;border:1px solid rgba(255,255,255,.2);color:#fff;background:linear-gradient(135deg,#15803d,#0f766e);box-shadow:0 8px 24px rgba(0,0,0,.35);transition:transform .15s ease,filter .15s ease;}
-.hc-install-main:active{transform:scale(.96);filter:brightness(1.1);}
-.hc-install-main:focus-visible,.hc-install-x:focus-visible,.hc-help-ok:focus-visible{outline:2px solid #fff;outline-offset:2px;}
-.hc-install-main svg{width:20px;height:20px;flex:0 0 20px;}
-.hc-install-x{width:30px;height:30px;border-radius:15px;border:1px solid rgba(255,255,255,.2);background:rgba(15,23,42,.8);color:#e2e8f0;font-size:13px;line-height:1;}
-#hc-install-help{position:fixed;inset:0;z-index:2147483001;display:none;align-items:flex-end;justify-content:center;padding:16px;background:rgba(2,6,23,.6);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);}
-#hc-install-help.hc-open{display:flex;}
-.hc-help-card{width:100%;max-width:420px;margin-bottom:env(safe-area-inset-bottom,0px);padding:20px;border-radius:20px;background:#0f172a;color:#e2e8f0;border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 60px rgba(0,0,0,.6);font:500 14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
-.hc-help-title{font-weight:800;font-size:16px;margin-bottom:10px;color:#86efac;}
-.hc-help-steps{margin:0 0 16px;padding-left:20px;display:flex;flex-direction:column;gap:6px;}
-.hc-help-ok{width:100%;height:44px;border-radius:12px;border:1px solid rgba(34,197,94,.4);background:rgba(34,197,94,.15);color:#86efac;font:700 14px system-ui,sans-serif;}
-@keyframes hc-in{from{opacity:0;transform:translateY(12px) scale(.96);}to{opacity:1;transform:none;}}
-@media (prefers-reduced-motion:reduce){#hc-install.hc-show{animation:none;}}
-@media print{#hc-install,#hc-install-help{display:none !important;}}
-</style>
-<div id="hc-install" role="region" aria-label="PWA">
-  <button type="button" class="hc-install-main" id="hc-install-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span id="hc-install-label"></span></button>
-  <button type="button" class="hc-install-x" id="hc-install-x">✕</button>
-</div>
-<div id="hc-install-help" role="dialog" aria-modal="true" aria-labelledby="hc-help-title">
-  <div class="hc-help-card">
-    <div class="hc-help-title" id="hc-help-title"></div>
-    <ol class="hc-help-steps" id="hc-help-steps"></ol>
-    <button type="button" class="hc-help-ok" id="hc-help-ok"></button>
-  </div>
-</div>
-<script>
-(function () {
-  'use strict';
-  var root = document.getElementById('hc-install');
-  var btn = document.getElementById('hc-install-btn');
-  var xBtn = document.getElementById('hc-install-x');
-  var label = document.getElementById('hc-install-label');
-  var help = document.getElementById('hc-install-help');
-  var hTitle = document.getElementById('hc-help-title');
-  var hSteps = document.getElementById('hc-help-steps');
-  var hOk = document.getElementById('hc-help-ok');
-  if (!root || !btn || !help) return;
-
-  var KEY = 'hc_install_hidden_until';
-  var ua = navigator.userAgent || '';
-  var lang = String(document.documentElement.lang || navigator.language || 'fr').toLowerCase();
-  var fr = lang.indexOf('fr') === 0;
-  var T = fr ? {
-    install: "Installer l'app", hide: "Masquer", title: "Installer l'application", ok: "OK",
-    ios: ["Touche le bouton Partager de Safari (le carré avec la flèche vers le haut).", "Fais défiler et choisis « Sur l'écran d'accueil ».", "Valide avec « Ajouter »."],
-    other: ["Ouvre le menu du navigateur (⋮).", "Choisis « Installer l'application » ou « Ajouter à l'écran d'accueil ».", "Confirme l'installation."]
-  } : {
-    install: "Install app", hide: "Dismiss", title: "Install the app", ok: "OK",
-    ios: ["Tap the Share button in Safari (the square with an up arrow).", "Scroll down and choose “Add to Home Screen”.", "Confirm with “Add”."],
-    other: ["Open the browser menu (⋮).", "Choose “Install app” or “Add to Home screen”.", "Confirm the installation."]
-  };
-  var isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  var isAndroid = /android/i.test(ua);
-  var deferred = null;
-
-  function isStandalone() {
-    try {
-      return window.matchMedia('(display-mode: standalone)').matches ||
-             window.matchMedia('(display-mode: fullscreen)').matches ||
-             window.matchMedia('(display-mode: minimal-ui)').matches ||
-             navigator.standalone === true;
-    } catch (e) { return navigator.standalone === true; }
-  }
-  function isHidden() {
-    try { return Number(localStorage.getItem(KEY) || 0) > Date.now(); } catch (e) { return false; }
-  }
-  function show() { if (isStandalone() || isHidden()) return; root.classList.add('hc-show'); }
-  function hide() { root.classList.remove('hc-show'); }
-  function openHelp(steps) {
-    hTitle.textContent = T.title;
-    hSteps.innerHTML = '';
-    for (var i = 0; i < steps.length; i++) {
-      var li = document.createElement('li');
-      li.textContent = steps[i];
-      hSteps.appendChild(li);
-    }
-    hOk.textContent = T.ok;
-    help.classList.add('hc-open');
-    try { hOk.focus(); } catch (e) {}
-  }
-  function closeHelp() { help.classList.remove('hc-open'); }
-
-  label.textContent = T.install;
-  xBtn.setAttribute('aria-label', T.hide);
-  xBtn.setAttribute('title', T.hide);
-
-  btn.addEventListener('click', function () {
-    if (deferred) {
-      var p = deferred;
-      deferred = null;
-      p.prompt();
-      if (p.userChoice && p.userChoice.then) {
-        p.userChoice.then(function (c) { if (c && c.outcome === 'accepted') hide(); }, function () {});
-      }
-      return;
-    }
-    openHelp(isIOS ? T.ios : T.other);
-  });
-  xBtn.addEventListener('click', function () {
-    try { localStorage.setItem(KEY, String(Date.now() + 7 * 24 * 3600 * 1000)); } catch (e) {}
-    hide();
-  });
-  hOk.addEventListener('click', closeHelp);
-  help.addEventListener('click', function (e) { if (e.target === help) closeHelp(); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeHelp(); });
-
-  window.addEventListener('beforeinstallprompt', function (e) {
-    e.preventDefault();
-    deferred = e;
-    show();
-  });
-  window.addEventListener('appinstalled', function () {
-    deferred = null;
-    hide();
-  });
-
-  if (isStandalone()) return;
-  if (isIOS) { show(); }
-  else if (isAndroid) { setTimeout(function () { if (!deferred) show(); }, 3000); }
-})();
-</script>
-<!-- HUBCODE-INSTALL:END -->
 </body>
 </html>
